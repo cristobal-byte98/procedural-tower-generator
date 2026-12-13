@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://inspect_tower.gd" id="1_inspect"]
+
+[node name="InspectTower" type="Node3D"]
+script = ExtResource("1_inspect")

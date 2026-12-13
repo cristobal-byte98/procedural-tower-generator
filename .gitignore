@@ -1,0 +1,54 @@
+# Godot 4 editor cache and import data (regenerated on open)
+.godot/
+.import/
+*.import
+export.cfg
+export_presets.cfg
+*.translation
+
+# Builds and exports
+builds/
+build/
+dist/
+*.exe
+*.pck
+*.apk
+*.aab
+*.x86_64
+*.zip
+
+# Generator outputs and caches (regenerate with tools/export_tower.js)
+Generator_Tower/out/
+.cache/
+**/tests/results.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Local secrets and environment
+.env
+.env.*
+*.pem
+*.key
+secrets.*
+credentials*.json
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+*.tmp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local AI assistant settings
+.claude/settings.local.json
