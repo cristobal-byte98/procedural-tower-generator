@@ -52,3 +52,7 @@ desktop.ini
 
 # Local AI assistant settings
 .claude/settings.local.json
+
+# Local editor import logs and backup files
+Godot/*.log
+*.bak

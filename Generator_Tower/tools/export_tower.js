@@ -28,9 +28,10 @@ if (!m) { console.error('--floor must be N or A-B'); process.exit(2); }
 const start = Number(m[1]);
 const count = m[2] ? Number(m[2]) - start + 1 : 3;
 
-const sectors = args.layout === 'sectors';
+const monuments = args.layout === 'monuments';
+const sectors = args.layout === 'sectors' || monuments;
 const slice = sectors ? null : T.generateTowerSlice(args.seed, start, count);
-const document = sectors ? require('../src/sectors').sectorDocument(args.seed, start, count)
+const document = sectors ? require('../src/sectors').sectorDocument(args.seed, start, count, {monuments})
   : X.exportTowerJSON({ result: slice.result, stage3: slice.stage3, props: slice.props, slice });
 const errors = X.validateExport(document);
 if (errors.length) throw new Error(errors.join('\n'));
