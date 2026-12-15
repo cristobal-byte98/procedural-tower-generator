@@ -27,7 +27,8 @@ Godot/                     Godot 4.7 project (open this folder in Godot)
   check_tower.gd           headless collision / stair-clearance check
   slice.resolved.json      sample: floors 61-63, default layout
   sector.resolved.json     sample: floors 61-63, sector layout
-  assets/generated/        baked meshes referenced by the two samples
+  monuments.resolved.json  sample: floors 61-66, monuments layout
+  assets/generated/        baked meshes referenced by all three samples
 ```
 
 ## Open in Godot 4.7
@@ -41,15 +42,24 @@ Godot/                     Godot 4.7 project (open this folder in Godot)
    - `PageUp` / `PageDown` move the focus point between floors
    - `R` resets the camera
 
+### Monuments and aqueduct
+
+Open `monuments.tscn` and press **F6** to explore floors 61–66. Keys 1–5 select the gallery, double-height hall, triple-height hall, windows and overlook. A/D move the camera, Up/Down change floors and L toggles the window labels. Open `aqueduct.tscn` with **F6** to adjust the supply and gates in the three-floor water demo.
+
+![Suspended bridge and aqueduct](Generator_Tower/puentes.png)
+
+See the [architecture guide](Generator_Tower/ARCHITECTURE.md) for the generation rules and controls.
+
 ### Headless check
 
 Run this from the `Godot/` folder after the project has been imported at least once:
 
 ```sh
 godot --headless --script res://check_tower.gd
+godot --headless --script res://check_water.gd
 ```
 
-It spawns both samples and verifies that every body has a collision shape and a visual mesh, that the marker count matches the manifest, and that every stair tread supports a 1.8 m x 0.35 m capsule without blocking it. It exits with a non-zero code on failure.
+The tower check spawns all three samples and verifies that every body has a collision shape and a visual mesh, that the marker count matches the manifest, and that every stair tread supports a 1.8 m x 0.35 m capsule without blocking it. It exits with a non-zero code on failure.
 
 ## Generate new floors
 
@@ -87,7 +97,7 @@ Feedback is welcome as GitHub Issues or Discussions on this repository. These ar
 - **Stitching:** joining slices into the full tower without seams.
 - **Documentation:** `ARCHITECTURE.md` and some viewer labels are still in Spanish, and English translations are welcome.
 
-When reporting a generation problem, please include the seed, the floor range and the layout mode (`--layout sectors` or the default), so the result can be reproduced exactly.
+When reporting a generation problem, please include the seed, the floor range and the layout mode (`--layout monuments`, `--layout sectors` or the default), so the result can be reproduced exactly.
 
 ## License
 

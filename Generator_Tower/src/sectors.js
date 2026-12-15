@@ -8,7 +8,7 @@ const rad = Math.PI / 180;
 const at = (r, deg, y) => ({ x: r * Math.sin(deg * rad), y, z: r * Math.cos(deg * rad) });
 const id = (f, ring, i) => 'P' + String(f).padStart(2, '0') + '-A' + ring + '-S' + String((i + 12) % 12 + 1).padStart(2, '0');
 
-function sectorDocument(seed, first, count) {
+function sectorDocument(seed, first, count, {monuments=false}={}) {
   if (![first, count].every(Number.isInteger) || first < 1 || count < 1 || first + count > 101)
     throw new RangeError('Sector floors must be within 1..100');
   const pillars = [], solids = [], structures = [], traversals = [], sockets = [], spaces = [];
@@ -67,11 +67,13 @@ function sectorDocument(seed, first, count) {
         const a = id(f, ring, i), deg = 30*i + 15;
         spaces.push(a);
         edge(a, id(f,ring,i+1), 'corridor', at(mid,deg,y), at(mid,deg+30,y), 'arc');
-        if (ring < 3 && (i + offset + ring * 3) % 6 === 0) {
+        // Keep radial doors on solid landings, outside the two atrium spans.
+        const shiftDoor = monuments && ring===2 && (offset+4)%6===0 ? 1 : 0;
+        if (ring < 3 && (i + offset + ring * 3 + shiftDoor) % 6 === 0) {
           openings.push({ kind:'door', u: (deg-180)*rad*radius, y:0, width:1.8, height:2.6 });
           edge(a, id(f,ring+1,i), 'direct_opening', at(radius-0.6,deg,y), at(radius+0.35,deg,y), 'radial');
         }
-        if (ring === 3 && i % 2 === offset % 2) {
+        if (ring === 3 && i % 2 === offset % 2 && !(monuments && i%6===4)) {
           const profile = f <= 15 ? 'rectangular' : f <= 60 ? 'romanesque' : 'lancet';
           const sill = f <= 15 ? 1.8 : f <= 60 ? 0.95 : 0.6;
           const width = f <= 15 ? 0.44 : 0.9;
@@ -114,8 +116,25 @@ function sectorDocument(seed, first, count) {
   const owned = new Set(spaces);
   const report = circulation(spaces, traversals.filter(e => owned.has(e.b)), spaces[0]);
   if (report.unreachable.length || report.trapped.length) throw new Error('Disconnected sector plan');
-  return {schema:'tower-scene/2',units:'m',axes:{up:'Y',handedness:'right'}, assetVersion:2,
+  const doc = {schema:'tower-scene/2',units:'m',axes:{up:'Y',handedness:'right'}, assetVersion:2,
     metadata:{seed,first,floorCount:count,reachability:report},spaces,structures,traversals,
-    circulation:report,sockets,solids,pillars};
+    circulation:report,sockets,solids,pillars,
+    water: sectorWater(first, count, pitch)};
+  if (monuments) {
+    const {monumentFloor} = require('./monuments');
+    doc.architecture = structures.filter(s=>s.id.endsWith('.deck'))
+      .map(deck=>monumentFloor(doc,seed,deck.floor,deck));
+  }
+  return doc;
+}
+
+// The upper boundary receives supply from the next slice. Flow is in litres/s.
+function sectorWater(first, count, pitch) {
+  const tanks = Array.from({length:count}, (_,i) => {
+    const floor = first + count - 1 - i;
+    return {floor, position:{x:floor % 2 ? 0.68 : -0.68, y:(floor-1)*pitch, z:0},
+      capacity:600, initial:420, gate:1, outlet:90};
+  });
+  return {supply:72, pitch, tanks};
 }
 module.exports = { sectorDocument };

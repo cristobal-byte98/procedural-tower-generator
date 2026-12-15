@@ -41,6 +41,12 @@ func spawn_from_file(path: String, parent: Node3D, material: Material = null) ->
 		marker.rotation.y = float(socket.get("yaw", 0))
 		marker.set_meta("tower_socket", socket)
 		parent.add_child(marker)
+	if doc.has("water"):
+		var network = load("res://tower_water.gd").new()
+		network.name = "Aqueduct"
+		network.configure(doc.water)
+		network.add_channels(doc.get("architecture", []))
+		parent.add_child(network)
 	return out
 
 
