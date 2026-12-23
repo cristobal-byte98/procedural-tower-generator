@@ -5,6 +5,11 @@ extends RefCounted
 
 var _mesh_cache: Dictionary = {}
 var _shape_cache: Dictionary = {}
+var _surface_cache: Dictionary = {}
+
+## One material per surface name of the GLB (sillar, masonry_wall, cut_stone, wood...), used when the caller gives no material.
+## Installed by Biblioteca_Modular/materiales/materiales.py; without them the GLB keeps its own plain materials.
+const SURFACE_MATERIALS := "res://assets/materials/%s.tres"
 
 
 ## Each source solid is owned by either a baked assembly or a single primitive.
@@ -129,9 +134,25 @@ func _add_visual(body: StaticBody3D, visual: String, material: Material) -> void
 		if material != null:
 			for child in instance.find_children("*", "MeshInstance3D", true, false):
 				(child as MeshInstance3D).material_override = material
+		else:
+			for child in instance.find_children("*", "MeshInstance3D", true, false):
+				_apply_surface_materials(child as MeshInstance3D)
 		body.add_child(instance)
 	else:
 		_add_mesh(body, visual, material)
+
+
+func _apply_surface_materials(mi: MeshInstance3D) -> void:
+	for i in mi.mesh.get_surface_count():
+		var source := mi.mesh.surface_get_material(i)
+		if source == null or source.resource_name == "":
+			continue
+		var key := source.resource_name
+		if not _surface_cache.has(key):
+			var path := SURFACE_MATERIALS % key
+			_surface_cache[key] = load(path) if ResourceLoader.exists(path) else null
+		if _surface_cache[key] != null:
+			mi.set_surface_override_material(i, _surface_cache[key])
 
 
 func _body(d: Dictionary, fallback: String) -> StaticBody3D:

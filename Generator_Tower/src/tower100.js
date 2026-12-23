@@ -43,6 +43,7 @@
   const MIN_SLICE = 3;
   const MAX_SLICE = 8;
   const SCHEMA = 'tower-slice/2';
+  const WELL_DEPTH = 8;
   const GROUND_Y = C.STAGE2.groundY; // the founding level of the whole tower (the hall of floor 1 stands at y = 0)
   const SHELL = K.CLUSTER.shell;
   const v = (x, y, z) => ({ x, y, z });
@@ -100,6 +101,43 @@
     ROPE: Object.freeze({ dy: [6], gap: [1], optional: true }),
   });
 
+  // ------------------------------------------------------------------ the two layouts of the plan
+  /**
+   * Every plan dimension a floor is composed with. CLASSIC is the original tower. GRID is the tower of the modular library
+   * (Biblioteca_Modular): module M = 3 m, walls T = 0.5 m, clear heights H = 3 m or 1.5 H = 4.5 m. A room measures whole modules
+   * inside, its walls stand outside them, and every doorway sits in the middle of a module, so a wall is a row of library pieces.
+   *   stairX, returnX   where the ascent stair leaves the hall and where an L wing's return corridor enters it
+   *   wingX, aimS       centre of an L wing, and the distance from the hall face to the stair's arrival doorway
+   *   backX             where a straight wing's return corridor enters the hall; wellRight and wellBase bound the open well beside it
+   * On the grid the L stair enters at x = 4.5 m so that its second flight keeps 4.5 m of run, and the well is 7.5 m deep (2.5 M):
+   * a corridor may not bridge more than 8 m.
+   */
+  const CLASSIC = Object.freeze({
+    id: 'classic', shell: SHELL, hallDepth: 7, wingDepth: 6, stairX: 3.5, returnX: -3.5, wingX: -5, backX: 0, aimS: () => 5,
+    wellDepth: WELL_DEPTH, wellRight: -1.5, wellBase: 3.75, apexPitch: 5, tS: [1, 1.5, 2], uW: [0, 0.5], rGap: [3, 4.5],
+    rotundaX: (gap) => snap(5.5 + gap + (4.5 + SHELL.wall) / Math.cos(Math.PI / 12)), modes: MODES, strata: {},
+  });
+  const GRID_M = 3;
+  const GRID_T = 0.5;
+  const GRID_H = 3;
+  const gridStratum = (pitchL, wellWiden) => Object.freeze({ pitchL, pitchS: [GRID_H + 1], hallWidth: [12], wingWidth: [9], rotundaRadius: [4.5], alcoveSize: [6, 6], wellWiden });
+  const GRID = Object.freeze({
+    id: 'grid', M: GRID_M, T: GRID_T, H: GRID_H, shell: Object.freeze({ wall: GRID_T, floor: GRID_T, ceiling: GRID_T }),
+    hallDepth: 6, wingDepth: 6, stairX: 4.5, returnX: -4.5, wingX: -4.5, backX: 1.5, aimS: (tS) => tS + GRID_T + 4.5,
+    wellDepth: 7.5, wellRight: 0, wellBase: 3, apexPitch: 5.5, tS: [1.5, 3], uW: [1.5], rGap: [3, 4.5],
+    rotundaX: (gap) => 6 + GRID_T + gap + GRID_T + 4.5,
+    modes: Object.freeze({
+      CORRIDOR: Object.freeze({ ...MODES.CORRIDOR, gap: [1.5] }), PLANK: Object.freeze({ ...MODES.PLANK, gap: [3] }),
+      LADDER: Object.freeze({ ...MODES.LADDER, dy: [3] }), ROPE: Object.freeze({ ...MODES.ROPE }),
+    }),
+    strata: Object.freeze({
+      FOUNDATION_CISTERNS: gridStratum([4], 0), INHABITED_GALLERIES: gridStratum([4, 5.5], 0), WIND_SHAFTS: gridStratum([5.5], 1.5),
+      HIGH_VAULTS: gridStratum([5.5], 1.5), APEX_SPIRE: gridStratum([4, 5.5], 0),
+    }),
+  });
+  const layoutOf = (grid) => (grid ? GRID : CLASSIC);
+  const connectorsOf = (D) => (D === GRID ? { config: C.GRID } : {}); // the grid tower also sizes its corridors and stairs on the module
+
   function stratumOf(floor) {
     if (!Number.isInteger(floor) || floor < 1 || floor > FLOORS) throw new RangeError(`Floor ${floor} is outside 1..${FLOORS}`);
     return STRATA.find((s) => floor >= s.from && floor <= s.to);
@@ -119,20 +157,19 @@
 
   // ------------------------------------------------------------------ the per-floor world schedule
   const SHORTCUT_EVERY = 3; // floors k with k % 3 === 2 carry a forced vertical alcove (the SECRET_SHORTCUT): any 3 floors in a row hold one
-  const WELL_DEPTH = 8;
   const APEX = FLOORS;
 
   const schedules = new Map();
 
   /** Seed-wide choices (never per slice): the side of the L cores, which parity is an L-turn, the corridor gaps, the rotunda column. */
-  function seedPlan(masterSeed) {
+  function seedPlan(masterSeed, D) {
     const rng = rngOf('plan', masterSeed);
     const sL = rng() < 0.5 ? 1 : -1;
     const kindBit = rng() < 0.5 ? 0 : 1;
-    const tS = pick(rng, [1, 1.5, 2]);
-    const uW = pick(rng, [0, 0.5]);
-    const rGap = pick(rng, [3, 4.5]);
-    return { sL, sS: -sL, kindBit, tS, uW, rotundaX: snap(5.5 + rGap + (4.5 + SHELL.wall) / Math.cos(Math.PI / 12)) };
+    const tS = pick(rng, D.tS);
+    const uW = pick(rng, D.uW);
+    const rGap = pick(rng, D.rGap);
+    return { sL, sS: -sL, kindBit, tS, uW, rotundaX: D.rotundaX(rGap) };
   }
 
   function alcoveSpans(a, baseY) {
@@ -141,8 +178,9 @@
   }
   const overlap = (p, q) => Boolean(p && q) && Math.min(p[1], q[1]) - Math.max(p[0], q[0]) > 1e-9;
 
-  function alcoveCandidate(masterSeed, k, baseY, inner, forced) {
-    const st = stratumOf(k);
+  function alcoveCandidate(masterSeed, k, baseY, inner, forced, D) {
+    const st = { ...stratumOf(k), ...D.strata[stratumOf(k).id] };
+    const MODES = D.modes;
     const ar = rngOf('alcove', masterSeed, k);
     let has = ar() < st.alcove;
     let mode = weighted(ar, st.modes);
@@ -160,13 +198,14 @@
     return { floor: k, mode, dy, gap, width: st.alcoveSize[0], depth: st.alcoveSize[1], level: baseY + dy, height: inner, forced: Boolean(forced) || k === APEX };
   }
 
-  function buildSchedule(masterSeed) {
-    const sp = seedPlan(masterSeed);
+  function buildSchedule(masterSeed, D) {
+    const sp = seedPlan(masterSeed, D);
+    const strat = (k) => ({ ...stratumOf(k), ...D.strata[stratumOf(k).id] });
     const kindOf = (k) => (k < 2 ? null : ((k + sp.kindBit) % 2 === 0 ? 'L' : 'STRAIGHT'));
     const pitch = [null];
     for (let k = 1; k <= FLOORS; k++) {
-      if (k === FLOORS) { pitch.push(5); continue; } // the apex has no stair above it: the default 4 m chamber
-      const arrival = stratumOf(k + 1);
+      if (k === FLOORS) { pitch.push(D.apexPitch); continue; } // the apex has no stair above it: the default 4 m chamber
+      const arrival = strat(k + 1);
       const L = kindOf(k + 1) === 'L';
       pitch.push(pick(rngOf('pitch', masterSeed, k), (L ? arrival.pitchL : arrival.pitchS).filter((h) => h >= 4 && h <= (L ? 6 : 5))));
     }
@@ -189,14 +228,14 @@
       spans.set(cand.floor, sa);
       return true;
     };
-    tryPlace(alcoveCandidate(masterSeed, APEX, baseY[APEX], inner(APEX), true));
+    tryPlace(alcoveCandidate(masterSeed, APEX, baseY[APEX], inner(APEX), true, D));
     for (let k = 1; k < APEX; k++) {
       if (k % SHORTCUT_EVERY !== 2) continue;
-      const c = alcoveCandidate(masterSeed, k, baseY[k], inner(k), true);
+      const c = alcoveCandidate(masterSeed, k, baseY[k], inner(k), true, D);
       // a rope that would reach into a neighbour's height falls back to the short ladder: every third floor keeps its shortcut
       if (!tryPlace(c)) tryPlace({ ...c, mode: 'LADDER', dy: 3, gap: 1.5, level: baseY[k] + 3 });
     }
-    for (let k = 1; k < APEX; k++) if (k % SHORTCUT_EVERY !== 2) tryPlace(alcoveCandidate(masterSeed, k, baseY[k], inner(k), false));
+    for (let k = 1; k < APEX; k++) if (k % SHORTCUT_EVERY !== 2) tryPlace(alcoveCandidate(masterSeed, k, baseY[k], inner(k), false, D));
     const alcoves = new Map(placed.map((a) => [a.floor, a]));
     // the level an alcove's pier stands on: the roof of the nearest alcove below that it clears, else the ground
     for (const a of placed) {
@@ -210,7 +249,7 @@
     }
     const floors = [null];
     for (let k = 1; k <= FLOORS; k++) {
-      const st = stratumOf(k);
+      const st = strat(k);
       const kind = kindOf(k);
       const L = kind === 'L';
       const side = L ? sp.sL : sp.sS;
@@ -226,10 +265,10 @@
           side, yaw, face: side > 0 ? '+Z' : '-Z', kind,
           foundationY: k >= 4 ? r6(baseY[k - 1] - SHELL.ceiling) : GROUND_Y, // the roof of the wing two floors down, else the ground
         }),
-        stairCore: kind === null ? null : Object.freeze({ type: kind === 'L' ? 'L_TURN' : 'STRAIGHT', face: side > 0 ? '+Z' : '-Z', anchor: Object.freeze({ x: 3.5, y: baseY[k - 1], z: side * (3.5 + SHELL.wall) }) }),
+        stairCore: kind === null ? null : Object.freeze({ type: kind === 'L' ? 'L_TURN' : 'STRAIGHT', face: side > 0 ? '+Z' : '-Z', anchor: Object.freeze({ x: D.stairX, y: baseY[k - 1], z: side * (D.hallDepth / 2 + D.shell.wall) }) }),
         well: Object.freeze({
           widen: wellW, side: sp.sS, yMin: bandLo, yMax: bandHi,
-          center: Object.freeze(v(r6(-3.375 - wellW / 2), r6((bandLo + bandHi) / 2), sp.sS * (3.5 + SHELL.wall + WELL_DEPTH / 2))), size: Object.freeze(v(r6(3.75 + wellW), r6(bandHi - bandLo), WELL_DEPTH)),
+          center: Object.freeze(v(r6(D.wellRight - (D.wellBase + wellW) / 2), r6((bandLo + bandHi) / 2), sp.sS * (D.hallDepth / 2 + D.shell.wall + D.wellDepth / 2))), size: Object.freeze(v(r6(D.wellBase + wellW), r6(bandHi - bandLo), D.wellDepth)),
         }),
         alcove: alcoves.has(k) ? Object.freeze({ ...alcoves.get(k) }) : null,
         rotunda: Object.freeze({ x: sp.rotundaX, z: 0, radius: st.rotundaRadius[0] }),
@@ -238,10 +277,11 @@
     return Object.freeze({ plan: Object.freeze(sp), floors: Object.freeze(floors), kindOf });
   }
 
-  function scheduleOf(masterSeed) {
+  function scheduleOf(masterSeed, grid = false) {
     if (masterSeed === undefined || masterSeed === null || masterSeed === '') throw new TypeError('masterSeed is required');
-    const key = String(masterSeed);
-    if (!schedules.has(key)) schedules.set(key, buildSchedule(masterSeed));
+    const D = layoutOf(grid);
+    const key = `${D.id}|${masterSeed}`;
+    if (!schedules.has(key)) schedules.set(key, buildSchedule(masterSeed, D));
     return schedules.get(key);
   }
 
@@ -250,9 +290,9 @@
    * baseY is the walking surface of the floor's hall: floor 1 stands at y = 0 on the founding level groundY (-3.5 m), and
    * baseY(k) is the sum of the pitches of floors 1 .. k - 1. ceilingY is the underside of the ceiling slab.
    */
-  function floorSpec(masterSeed, floor) {
+  function floorSpec(masterSeed, floor, grid = false) {
     stratumOf(floor);
-    return scheduleOf(masterSeed).floors[floor];
+    return scheduleOf(masterSeed, grid).floors[floor];
   }
 
   // ------------------------------------------------------------------ the landing level of an L-turn stair
@@ -263,23 +303,24 @@
    * (or on the ground, for the first). The height of that slab above the stair's lower threshold depends only on the stair's own
    * layout (side, yaw, corridor gap, rise), so it is measured once on a two-room probe and kept.
    */
-  function landingCeilingRise(sp, yaw, rise) {
-    const key = [sp.tS, sp.sL, yaw, rise].join('|');
+  function landingCeilingRise(sp, yaw, rise, D) {
+    const key = [D.id, sp.tS, sp.sL, yaw, rise].join('|');
     if (lceilMemo.has(key)) return lceilMemo.get(key);
     const face = sp.sL > 0 ? '+Z' : '-Z';
-    const Z = (t) => sp.sL * (3.5 + SHELL.wall + t);
-    const hallSize = { width: [10], depth: [7] };
+    const Z = (t) => sp.sL * (D.hallDepth / 2 + D.shell.wall + t);
+    const wingWidth = D === GRID ? 9 : 10;
+    const hallSize = { width: [D === GRID ? 12 : 10], depth: [D.hallDepth] };
     const graph = {
       id: 'probe', name: 'L-turn probe', varied: true, floors: 2,
       nodes: [
-        { id: 'H', name: 'Hall', kind: 'hall', shape: 'box', height: 4, support: 'WORLD', ghost: true, size: hallSize, place: { type: 'at', x: 0, z: 0, level: 0, yaw: 0 } },
-        { id: 'W', name: 'Wing', kind: 'wing', shape: 'box', height: 4, support: 'FOUNDED', ghost: true, foundationY: -100, size: { width: [10], depth: [6] },
-          place: { type: 'at', x: -5, z: Z(sp.tS + 5 + SHELL.wall), level: rise, yaw, aim: { S: { x: -1.5, z: Z(5) } } } },
+        { id: 'H', name: 'Hall', kind: 'hall', shape: 'box', height: 4, support: 'WORLD', ghost: true, shell: D.shell, size: hallSize, place: { type: 'at', x: 0, z: 0, level: 0, yaw: 0 } },
+        { id: 'W', name: 'Wing', kind: 'wing', shape: 'box', height: 4, support: 'FOUNDED', ghost: true, foundationY: -100, shell: D.shell, size: { width: [wingWidth], depth: [D.wingDepth] },
+          place: { type: 'at', x: D.wingX, z: Z(sp.tS + wingWidth / 2 + D.shell.wall), level: rise, yaw, aim: { S: { x: -1.5, z: Z(D.aimS(sp.tS)) } } } },
       ],
       edges: [{ id: 'S', a: 'H', b: 'W', dir: face, faceA: face, faceB: '+X', stair: 'L_TURN' }],
-      slotOffset: { 'H.S': sp.sL > 0 ? 3.5 : -3.5 }, voids: [],
+      slotOffset: { 'H.S': sp.sL > 0 ? D.stairX : -D.stairX }, voids: [],
     };
-    const res = K.generateCluster('probe', { graph, detour: false });
+    const res = K.generateCluster('probe', { graph, detour: false, ...connectorsOf(D) });
     const world = K.replayWorld(res);
     const conn = world.connectors.find((c) => c.type === 'STAIRCASE');
     const slab = conn && conn.solids.find((s) => /\.lceil0$/.test(s.id));
@@ -290,11 +331,11 @@
   }
 
   /** The founding level of the landing pier of the L-turn stair S<k>: the landing ceiling of S<k-2>, else the ground. */
-  function landingFoundationY(masterSeed, k) {
-    const { plan, floors } = scheduleOf(masterSeed);
+  function landingFoundationY(masterSeed, k, D) {
+    const { plan, floors } = scheduleOf(masterSeed, D === GRID);
     if (k - 2 < 2) return GROUND_Y;
     const lower = floors[k - 3];
-    return r6(lower.baseY + landingCeilingRise(plan, floors[k - 2].wing.yaw, lower.pitch));
+    return r6(lower.baseY + landingCeilingRise(plan, floors[k - 2].wing.yaw, lower.pitch, D));
   }
 
   // ------------------------------------------------------------------ the plan of one slice window
@@ -310,9 +351,12 @@
   const edgeFloorOf = (id) => { const m = /^(HR|[SCA])(\d+)$/.exec(id); return m ? (m[1] === 'S' ? Number(m[2]) - 1 : Number(m[2])) : null; };
 
   /** The target graph of a slice window, with absolute coordinates from the floor schedule. */
-  function sliceGraph(masterSeed, startFloor, floorCount) {
+  function sliceGraph(masterSeed, startFloor, floorCount, grid = false) {
     checkArgs(masterSeed, startFloor, floorCount);
-    const { plan, floors } = scheduleOf(masterSeed);
+    const D = layoutOf(grid);
+    const MODES = D.modes;
+    const { plan, floors } = scheduleOf(masterSeed, grid);
+    const own = grid ? { shell: D.shell } : {}; // what every room of the grid tower carries
     const s0 = startFloor;
     const e0 = startFloor + floorCount - 1;
     const nodes = [];
@@ -320,19 +364,19 @@
     const voids = [];
     const slotOffset = {};
     const off = (face, x) => (face === '+Z' ? x : -x);
-    const Z = (s, t) => s * (3.5 + SHELL.wall + t);
+    const Z = (s, t) => s * (D.hallDepth / 2 + D.shell.wall + t);
 
     const hall = (k, ghost) => {
       const f = floors[k];
       return {
-        id: `H${k}`, name: `Hall ${k}`, kind: 'hall', shape: 'box', height: f.interiorHeight, support: k === 1 ? 'GROUND' : 'WORLD', size: { width: [f.hallWidth], depth: [7] },
+        id: `H${k}`, name: `Hall ${k}`, kind: 'hall', shape: 'box', height: f.interiorHeight, support: k === 1 ? 'GROUND' : 'WORLD', size: { width: [f.hallWidth], depth: [D.hallDepth] }, ...own,
         ...(k === 1 ? { level: 0 } : { place: { type: 'at', x: 0, z: 0, level: f.baseY, yaw: 0 } }), ...(ghost ? { ghost: true } : {}),
       };
     };
     const rotunda = (k, ghost) => {
       const f = floors[k];
       return {
-        id: `R${k}`, name: `Rotunda ${k}`, kind: 'rotunda', shape: 'cylinder', height: f.interiorHeight, support: k === 1 ? 'GROUND' : 'WORLD', size: { radius: [f.rotundaRadius] },
+        id: `R${k}`, name: `Rotunda ${k}`, kind: 'rotunda', shape: 'cylinder', height: f.interiorHeight, support: k === 1 ? 'GROUND' : 'WORLD', size: { radius: [f.rotundaRadius] }, ...own,
         place: { type: 'at', x: f.rotunda.x, z: 0, level: f.baseY, yaw: 0 }, ...(ghost ? { ghost: true } : {}),
       };
     };
@@ -341,25 +385,25 @@
       const w = f.wing;
       const L = w.kind === 'L';
       return L
-        ? { id: `W${k}`, name: `Wing ${k} (L-turn core)`, kind: 'wing', shape: 'box', height: f.interiorHeight, support: 'FOUNDED', foundationY: w.foundationY, size: { width: [f.wingWidth], depth: [6] },
-          place: { type: 'at', x: -5, z: Z(w.side, plan.tS + 5 + SHELL.wall), level: f.baseY, yaw: w.yaw, aim: { [`S${k}`]: { x: -1.5, z: Z(w.side, 5) }, [`C${k}`]: { x: -3.5, z: Z(w.side, plan.tS) } } }, ...(ghost ? { ghost: true } : {}) }
-        : { id: `W${k}`, name: `Wing ${k} (straight core)`, kind: 'wing', shape: 'box', height: f.interiorHeight, support: 'FOUNDED', foundationY: w.foundationY, size: { width: [f.wingWidth], depth: [6] },
-          place: { type: 'at', x: plan.uW, z: Z(w.side, 11 + SHELL.wall), level: f.baseY, yaw: w.yaw, aim: { [`C${k}`]: { x: 0, z: Z(w.side, 8) } } }, ...(ghost ? { ghost: true } : {}) };
+        ? { id: `W${k}`, name: `Wing ${k} (L-turn core)`, kind: 'wing', shape: 'box', height: f.interiorHeight, support: 'FOUNDED', foundationY: w.foundationY, size: { width: [f.wingWidth], depth: [D.wingDepth] }, ...own,
+          place: { type: 'at', x: D.wingX, z: Z(w.side, plan.tS + f.wingWidth / 2 + D.shell.wall), level: f.baseY, yaw: w.yaw, aim: { [`S${k}`]: { x: -1.5, z: Z(w.side, D.aimS(plan.tS)) }, [`C${k}`]: { x: D.returnX, z: Z(w.side, plan.tS) } } }, ...(ghost ? { ghost: true } : {}) }
+        : { id: `W${k}`, name: `Wing ${k} (straight core)`, kind: 'wing', shape: 'box', height: f.interiorHeight, support: 'FOUNDED', foundationY: w.foundationY, size: { width: [f.wingWidth], depth: [D.wingDepth] }, ...own,
+          place: { type: 'at', x: plan.uW, z: Z(w.side, D.wellDepth + D.wingDepth / 2 + D.shell.wall), level: f.baseY, yaw: w.yaw, aim: { [`C${k}`]: { x: D.backX, z: Z(w.side, D.wellDepth) } } }, ...(ghost ? { ghost: true } : {}) };
     };
     const stair = (k) => {
       const w = floors[k].wing;
-      slotOffset[`H${k - 1}.S${k}`] = off(w.face, 3.5);
+      slotOffset[`H${k - 1}.S${k}`] = off(w.face, D.stairX);
       return w.kind === 'L'
-        ? { id: `S${k}`, a: `H${k - 1}`, b: `W${k}`, dir: w.face, faceA: w.face, faceB: '+X', stair: 'L_TURN', groundY: landingFoundationY(masterSeed, k) }
+        ? { id: `S${k}`, a: `H${k - 1}`, b: `W${k}`, dir: w.face, faceA: w.face, faceB: '+X', stair: 'L_TURN', groundY: landingFoundationY(masterSeed, k, D) }
         : { id: `S${k}`, a: `H${k - 1}`, b: `W${k}`, dir: w.face, stair: 'STRAIGHT' };
     };
     const alcove = (k, ghost = false) => {
       const f = floors[k];
       const a = f.alcove;
       if (!a) return;
-      const x = -(f.hallWidth / 2 + SHELL.wall + a.gap + SHELL.wall + a.width / 2);
+      const x = -(f.hallWidth / 2 + D.shell.wall + a.gap + D.shell.wall + a.width / 2);
       nodes.push({
-        id: `A${k}`, name: k === APEX ? 'Apex chamber' : `Alcove ${k} (${a.mode.toLowerCase()})`, kind: 'alcove', shape: 'box', height: a.height, support: 'FOUNDED', foundationY: a.foundationY, size: { width: [a.width], depth: [a.depth] },
+        id: `A${k}`, name: k === APEX ? 'Apex chamber' : `Alcove ${k} (${a.mode.toLowerCase()})`, kind: 'alcove', shape: 'box', height: a.height, support: 'FOUNDED', foundationY: a.foundationY, size: { width: [a.width], depth: [a.depth] }, ...own,
         ...(a.mode === 'ROPE' ? { pierScale: [0.8] } : {}), // the pier must stay out of the rope's 0.25 m clear drop
         place: { type: 'at', x, z: 0, level: a.level, yaw: 0 }, ...(ghost ? { ghost: true } : {}),
       });
@@ -368,7 +412,7 @@
       if (optional) {
         const y0 = f.baseY - 0.5;
         const y1 = a.level + a.height + 0.5;
-        voids.push({ id: `CHIMNEY.A${k}`, name: `Chimney ${k}`, after: `H${k}`, kind: 'shaft', center: v(-(f.hallWidth / 2 + SHELL.wall) - a.gap / 2, (y0 + y1) / 2, 0), size: v(a.gap, y1 - y0, a.depth + 1), yawDeg: 0 });
+        voids.push({ id: `CHIMNEY.A${k}`, name: `Chimney ${k}`, after: `H${k}`, kind: 'shaft', center: v(-(f.hallWidth / 2 + D.shell.wall) - a.gap / 2, (y0 + y1) / 2, 0), size: v(a.gap, y1 - y0, a.depth + 1), yawDeg: 0 });
       }
     };
 
@@ -397,7 +441,7 @@
       edges.push(stair(e0 + 1));
     }
     return Object.freeze({
-      id: `tower100s${s0}x${floorCount}`, name: `Tower slice: floors ${s0}..${e0}`, varied: true, floors: floorCount, nodes, edges, slotOffset, voids,
+      id: `tower100s${s0}x${floorCount}`, name: `Tower slice: floors ${s0}..${e0}`, varied: true, floors: floorCount, nodes, edges, slotOffset, voids, ...(grid ? { grid: { M: D.M, T: D.T, H: D.H } } : {}),
       slice: { startFloor: s0, floorCount, hallWidth: floors[s0].hallWidth, alcoves: floors.slice(s0, e0 + 1).map((f) => f && f.alcove).filter(Boolean) },
     });
   }
@@ -432,10 +476,10 @@
     });
   }
 
-  function floorTable(masterSeed, s0, e0, placed) {
+  function floorTable(masterSeed, s0, e0, placed, grid) {
     const out = [];
     for (let k = s0; k <= e0; k++) {
-      const f = floorSpec(masterSeed, k);
+      const f = floorSpec(masterSeed, k, grid);
       const ids = [`H${k}`, `R${k}`, k >= 2 ? `W${k}` : null, f.alcove ? `A${k}` : null].filter((id) => id && placed.has(id));
       out.push({
         floor: k, index: k - s0, stratum: f.stratum, level: f.baseY, baseY: f.baseY, ceilingY: f.ceilingY, elevation: nominalElevation(k), ceilingHeight: f.interiorHeight,
@@ -449,6 +493,7 @@
   /**
    * generateTowerSlice(masterSeed, startFloor, floorCount = 4, options)
    *   options.props  place the graybox props (default true)
+   *   options.grid   compose the floors on the 3 m grid of the modular library (see GRID)
    * Returns { schema, masterSeed, startFloor, endFloor, floorCount, variant, attempts, floors, floorElevations, strata, result, stage3, props,
    *   safety, stairCores, shortcuts, deadEndSpaces, caps, owned, pads, seam, seamPorts, bidirectionalVerified, hash }.
    * `result` and `stage3` describe the window (the slice plus its ghost neighbours); `owned` says what the slice itself holds.
@@ -457,8 +502,9 @@
     checkArgs(masterSeed, startFloor, floorCount);
     const s0 = startFloor;
     const e0 = startFloor + floorCount - 1;
-    const graph = sliceGraph(masterSeed, s0, floorCount);
-    const result = K.generateCluster(`T100:${masterSeed}`, { graph, detour: false, nodeRng: (node, attempt) => rngOf('node', masterSeed, node.id, attempt) });
+    const grid = Boolean(options.grid);
+    const graph = sliceGraph(masterSeed, s0, floorCount, grid);
+    const result = K.generateCluster(`T100:${masterSeed}`, { graph, detour: false, ...connectorsOf(layoutOf(grid)), nodeRng: (node, attempt) => rngOf('node', masterSeed, node.id, attempt) });
     const fail = (why) => { throw new Error(`No valid tower slice for seed ${masterSeed}, floors ${s0}..${e0}: ${why}`); };
     if (result.final.state !== 'COMPLETE') {
       const bad = result.edges.filter((e) => e.state === 'PENDING' && e.required).map((e) => `${e.id} (${e.reason ? e.reason.rule : '?'})`);
@@ -479,7 +525,7 @@
     const ownedSet = new Set(owned.spaces);
     const pads = result.graph.nodes.map((n) => n.id).filter((id) => !ownedSet.has(id)).sort();
     const props = options.props === false ? null : P.placeProps(result, stage3, { rooms: ownedSet });
-    const floors = floorTable(masterSeed, s0, e0, new Set(owned.spaces));
+    const floors = floorTable(masterSeed, s0, e0, new Set(owned.spaces), grid);
     const deadEndSpaces = safety.deadEnds.filter((id) => ownedSet.has(id)).map((id) => {
       const sp = world.spaces.get(id);
       const f = floors.find((x) => x.spaces.includes(id));
@@ -524,7 +570,7 @@
       f.pillars = pillars.filter((p) => p.floor === f.floor).length;
     }
     return Object.freeze({
-      schema: SCHEMA, masterSeed, startFloor: s0, endFloor: e0, floorCount, variant: 0, attempts: [],
+      schema: SCHEMA, masterSeed, startFloor: s0, endFloor: e0, floorCount, variant: 0, attempts: [], ...(grid ? { grid: graph.grid } : {}),
       strata: [...new Set(floors.map((f) => f.stratum))], floors, floorElevations, result, stage3, props, safety: { ...safety, violations: [] },
       windows, pillars, stairCores: stairCoresOf(world, owned), shortcuts, deadEndSpaces, caps, owned, pads, seam,
       seamPorts: { bottomPort: seam.bottom ? seam.bottom.port : null, topPort: seam.top ? seam.top.port : null },
@@ -560,7 +606,7 @@
       if (list[i].masterSeed !== list[0].masterSeed) throw new Error('combineSlices: slices of different towers');
       if (list[i].startFloor !== list[i - 1].endFloor + 1) throw new Error(`combineSlices: floors ${list[i - 1].endFloor} and ${list[i].startFloor} are not adjacent`);
     }
-    const world = new W.WorldState({ config: { ...C.CONFIG, ...C.STAGE2 } });
+    const world = new W.WorldState({ config: { ...C.CONFIG, ...C.STAGE2, ...(list[0].grid ? C.GRID : {}) } });
     const edges = [];
     const elements = [];
     const props = [];
@@ -659,7 +705,7 @@
     const seams = [];
     const seamProblem = (side, why) => problems.push(`SLICE_BOUNDARY_STITCHED: ${side} seam: ${why}`);
     const checkSeam = (side, floor, stairEdge, portSpace, port) => {
-      const spec = floorSpec(slice.masterSeed, floor);
+      const spec = floorSpec(slice.masterSeed, floor, Boolean(slice.grid));
       const conn = world.connectors.find((c) => c.edge === stairEdge && c.type === 'STAIRCASE');
       const rec = { rule: 'SLICE_BOUNDARY_STITCHED', side, floor, state: 'STITCHED', port, problems: [] };
       const bad = (why) => { rec.state = 'BROKEN'; rec.problems.push(why); seamProblem(side, why); };
@@ -694,7 +740,7 @@
   }
 
   const api = {
-    SCHEMA, FLOORS, STRATA, MODES, MIN_SLICE, MAX_SLICE, GROUND_Y, stratumOf, nominalElevation, floorSpec, sliceGraph, generateTowerSlice, verifySlice,
+    SCHEMA, FLOORS, STRATA, MODES, GRID, MIN_SLICE, MAX_SLICE, GROUND_Y, stratumOf, nominalElevation, floorSpec, sliceGraph, generateTowerSlice, verifySlice,
     combineSlices, combinedReachability, ownedShapes, spaceFloorOf, edgeFloorOf,
   };
   if (isNode) module.exports = api;

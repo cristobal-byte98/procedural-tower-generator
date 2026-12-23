@@ -6,6 +6,8 @@
  * --floor is a single floor (a 3-floor slice starts there) or a range a-b (3..8 floors). --godot-out runs
  * python Generador_Pilares/PillarEngine/build_tower_pillars.py (writes <out stem>.resolved.json next to --out), then
  * Estructura_Generador/build_tower_structure.py, which does the same for the `structures` (wall faces, floor and ceiling slabs) into <godot-out>/../structures.
+ * --kit composes the floors on the 3 m grid of Biblioteca_Modular (rooms of whole modules, 0.5 m walls; default layout only) and, with
+ * --godot-out, splits every wall into reusable modules: identical modules share one mesh.
  */
 const fs = require('fs');
 const path = require('path');
@@ -17,10 +19,11 @@ const args = {};
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i];
   if (!a.startsWith('--')) { console.error(`unexpected argument ${a}`); process.exit(2); }
+  if (a === '--kit') { args.kit = true; continue; } // flag: grid layout and reusable wall modules of Biblioteca_Modular
   args[a.slice(2)] = process.argv[++i];
 }
 if (args.seed === undefined || args.floor === undefined || !args.out) {
-  console.error('usage: node tools/export_tower.js --seed <seed> --floor <n|a-b> --out <file.json> [--godot-out <dir>] [--res-prefix <res://...>]');
+  console.error('usage: node tools/export_tower.js --seed <seed> --floor <n|a-b> --out <file.json> [--godot-out <dir>] [--res-prefix <res://...>] [--kit]');
   process.exit(2);
 }
 const m = /^(\d+)(?:-(\d+))?$/.exec(args.floor);
@@ -30,7 +33,7 @@ const count = m[2] ? Number(m[2]) - start + 1 : 3;
 
 const monuments = args.layout === 'monuments';
 const sectors = args.layout === 'sectors' || monuments;
-const slice = sectors ? null : T.generateTowerSlice(args.seed, start, count);
+const slice = sectors ? null : T.generateTowerSlice(args.seed, start, count, { grid: Boolean(args.kit) });
 const document = sectors ? require('../src/sectors').sectorDocument(args.seed, start, count, {monuments})
   : X.exportTowerJSON({ result: slice.result, stage3: slice.stage3, props: slice.props, slice });
 const errors = X.validateExport(document);
@@ -50,5 +53,5 @@ if (args['godot-out']) {
   };
   const prefix = args['res-prefix'];
   run(path.join(root, 'Generador_Pilares', 'PillarEngine', 'build_tower_pillars.py'), [out, godotOut, ...(prefix ? [prefix] : [])]);
-  run(path.join(root, 'Estructura_Generador', 'build_tower_structure.py'), [out, path.dirname(godotOut), ...(prefix ? [prefix.replace(/\/pillars\/?$/, '/structures')] : [])]);
+  run(path.join(root, 'Estructura_Generador', 'build_tower_structure.py'), [out, path.dirname(godotOut), ...(prefix ? [prefix.replace(/\/pillars\/?$/, '/structures')] : []), ...(args.kit ? ['--kit'] : [])]);
 }

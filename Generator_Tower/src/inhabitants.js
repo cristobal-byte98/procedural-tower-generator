@@ -605,7 +605,7 @@
     if (!byKey) windowCache.set(stage3, (byKey = new Map()));
     let hit = byKey.get(key);
     if (!hit) {
-      const plan = PW.applyWindows(world, { seed: result.seed, baseStep: result.audit.length + stage3.audit.length, elementBoxes: elementBoxesOf(stage3) });
+      const plan = PW.applyWindows(world, { seed: result.seed, baseStep: result.audit.length + stage3.audit.length, elementBoxes: elementBoxesOf(stage3), grid: result.graph.grid || null });
       byKey.set(key, { plan, windows: world.windows.slice(), cut: new Map(world.windowCut) });
       return;
     }

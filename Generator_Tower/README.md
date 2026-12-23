@@ -724,16 +724,13 @@ Two standalone generators of this workspace now drive the pillars and the window
 
 Stitching: a window and a pillar belong to the floor that owns their room, and the checks above only read what every slice that holds the floor holds, so floor k is byte-identical in every slice (720 shared-floor comparisons in development, 7 pairs in the tests). The window plan is cached per solved tower, which keeps a 4-floor slice at about 90 to 120 ms.
 
-### Wall massing and bays (unified wall-and-window topology)
+### Facade bays
 
-The base shell stays 0.5 m (the Stage 1-3 hashes are untouched); the Stage 4 pass in `applyWindows` adds the masonry on top of it, from the same bay layout the windows use.
+Walls keep their shell thickness: they are not thickened outward and carry no corner piers or pilasters. An earlier version did (0.7-1.2 m of masonry); `windowPlan.masses` and `slice.windows.masses` remain in the format and are always empty.
 
-- **Thick walls.** A box wall of a hall, wing or gallery whose outward slab is clear of every solid, room and connector is thickened outward by `e` (`MASS.e` per stratum, drawn per `(masterSeed, stratum, room kind)`), giving 0.7-1.2 m of masonry. One `e` per room, so every wall of the room has one thickness. A hall's -X face is skipped (alcove piers of other floors stand there, and a floor must read the same in every slice). Rotundas keep their 0.5 m facets.
-- **Corners.** A short wall (one that does not span the corners) gets two corner piers (`<wall>.cornerP/N`, 0.5 m + `e` along the wall, `e` deep) so it closes against its neighbour with overlapping masonry.
-- **Bays and pilasters.** `facadeBays` fixes the window centres of a wall. The piers between consecutive bays carry a pilaster: a 0.5 m wide Box, `relief` 0.3 m (>= 0.25), the full wall height, standing on the outer face. The pilaster is only built where its volume is clear.
-- **One layout.** The wall is thickened first, then the windows are cut through its full thickness (jambs, sill, voussoirs and reveals stand on the new outer face), then the pilasters go in the piers. Profile, width, sill, jamb height and the glazed/unglazed draw of each bay come from `rngFor('bay', masterSeed, stratum, roomKind + face)`, not from the floor, so every floor of a stratum repeats the same facade and windows stack into multi-storey columns (a floor may leave a bay unglazed or fall back to a plainer arch when its height requires it).
-- **Constraints kept.** Box and Cylinder only, every part >= 0.1 m (no wall sliver), TERMINUS_FLOOR_REQUIRED, BOUNDED_DEAD_END, BIDIRECTIONAL_RETURN and SLICE_BOUNDARY_STITCHED hold, and a 4-floor slice stays under 200 ms. The plan lists each massed wall in `windowPlan.masses` and the slice in `slice.windows.masses` (wall, thickness, pilasters, corners).
-
+- **Bays.** `facadeBays` fixes the window centres of a wall; on a tower composed on the grid, `gridBays` centres them on the modules.
+- **Same in every slice.** The windows are drawn from the seed, the floor and the wall, never from the slice, so a floor reads the same in every slice that holds it.
+- **Constraints kept.** Box and Cylinder only, every part >= 0.1 m (no wall sliver), TERMINUS_FLOOR_REQUIRED, BOUNDED_DEAD_END, BIDIRECTIONAL_RETURN and SLICE_BOUNDARY_STITCHED hold, and a 4-floor slice stays under 200 ms.
 
 ### JSON export
 

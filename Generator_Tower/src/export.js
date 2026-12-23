@@ -273,6 +273,7 @@
     endFloor: slice.endFloor,
     floorCount: slice.floorCount,
     sliceVariant: slice.variant,
+    ...(slice.grid ? { grid: { ...slice.grid } } : {}), // the tower composed on the module of Biblioteca_Modular: { M, T, H }
     strata: slice.strata,
     floors: slice.floors.map((f) => ({
       floor: f.floor, stratum: f.stratum, level: r3(f.level), nominalElevation: r3(f.elevation), ceilingHeight: r3(f.ceilingHeight), pitch: f.pitch === null ? null : r3(f.pitch),
@@ -389,7 +390,7 @@
       const spaceCenters = new Map([...world.spaces].map(([id, sp]) => { const f = C.spaceWorld(sp).free; return [id, { x: f.cx, z: f.cz }]; }));
       const circular = new Map([...world.spaces].filter(([id, sp]) => sp.shape === 'cylinder' && (!own || own.spaces.has(id)))
         .map(([id, sp]) => [id, sp.solids.filter(s => s.role === 'wall').length]));
-      structures = ST.structuresOf({ solids, windows: windowList, spaceCenters, PW, circular, why: options.structureReport });
+      structures = ST.structuresOf({ solids, windows: windowList, spaceCenters, PW, circular, wall: result.graph.grid ? result.graph.grid.T : undefined, why: options.structureReport });
     }
     const sockets = [];
     const attach = (id, kind, position, extra = {}) => {
@@ -490,7 +491,7 @@
     for (const st of doc.structures || []) {
       if (sids.has(st.id)) problems.push(`duplicate structure ${st.id}`);
       sids.add(st.id);
-      if (!['wall', 'floor', 'ceiling', 'stair', 'arch', 'vault'].includes(st.kind)) problems.push(`${st.id}: structure kind ${st.kind}`);
+      if (!['wall', 'floor', 'ceiling', 'stair', 'arch', 'vault', 'kit'].includes(st.kind)) problems.push(`${st.id}: structure kind ${st.kind}`);
       if (!(Array.isArray(st.world_position) && st.world_position.length === 3 && st.world_position.every(num)) || !num(st.yaw) || !(st.spec && typeof st.spec === 'object')) problems.push(`${st.id}: structure placement`);
       for (const rid of st.replaces || []) if (!solidIds.has(rid)) problems.push(`${st.id}: replaces ${rid}, which is not a solid`);
       for (const wid of st.windows || []) if (!(doc.windows || []).some((w) => w.id === wid)) problems.push(`${st.id}: window ${wid} is not in the document`);
@@ -498,7 +499,9 @@
     const m = doc.metadata;
     if (m.startFloor !== undefined) {
       // a Stage 4 slice document
-      if (!m.bidirectionalVerified && (!doc.circulation || doc.circulation.unreachable.length || doc.circulation.trapped.length)) problems.push('unverified circulation');
+      // the flag and the report are checked on their own: neither excuses the other
+      if (m.bidirectionalVerified !== true) problems.push('metadata.bidirectionalVerified');
+      if (doc.circulation && (doc.circulation.unreachable.length || doc.circulation.trapped.length)) problems.push('unverified circulation');
       if (!(m.startFloor >= 1 && m.endFloor <= 100 && m.endFloor - m.startFloor + 1 === m.floors.length)) problems.push('metadata.startFloor/endFloor');
       for (const f of m.floors) if (!f.stratum) problems.push(`floor ${f.floor}: stratum`);
       if (!m.deadEndSpaces.length) problems.push('metadata.deadEndSpaces');
