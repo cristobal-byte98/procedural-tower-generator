@@ -56,3 +56,11 @@ desktop.ini
 # Local editor import logs and backup files
 Godot/*.log
 *.bak
+
+# Modular library: exports, viewer and Blender scene (build_kit.py and materiales.py crear regenerate them)
+Generator_Tower/Biblioteca_Modular/out/
+*.blend
+*.blend[0-9]*
+Generator_Tower/Biblioteca_Modular/materiales/vista/*
+!Generator_Tower/Biblioteca_Modular/materiales/vista/castillo.png
+!Generator_Tower/Biblioteca_Modular/materiales/vista/uniones.png

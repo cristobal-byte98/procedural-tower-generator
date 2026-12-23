@@ -124,3 +124,4 @@ function buildHalls(doc,deck,gallery) {
   }
 }
 module.exports={buildHalls};
+

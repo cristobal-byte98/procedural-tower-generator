@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>Biblioteca modular</title>
+<!-- Plantilla: build_kit.py sustituye __DATA__ y escribe el resultado en out/catalogo.html -->
+<style>
+ body{margin:0;font:13px system-ui,sans-serif;background:#1d1f22;color:#ddd;overflow:hidden}
+ #ui{position:absolute;left:10px;top:10px;background:#000c;padding:8px 10px;border-radius:6px;max-width:360px}
+ #ui button,#ui select{margin:2px;background:#333;color:#eee;border:1px solid #555;border-radius:4px;padding:4px 8px;cursor:pointer;font:inherit}
+ #ui button.on{background:#7a5c2e}
+ #tip{position:absolute;pointer-events:none;background:#000c;padding:3px 6px;border-radius:4px;display:none}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head><body>
+<div id="ui"><b>Biblioteca modular</b> · <span id="medidas"></span><br>
+<button id="bCat" class="on">Catálogo</button><button id="bDemo">Escena de ejemplo</button><button id="bGrid">Rejilla</button><button id="bCol">Colisión</button><button id="bGiro">Ver dorso</button><button id="bMat">Materiales</button><br>
+<label>Categoría <select id="cat"></select></label><br>
+<span id="info"></span></div>
+<div id="tip"></div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+const DATA = __DATA__;
+const $ = id => document.getElementById(id);
+const COLORS = {masonry_wall:0xb9b2a3, cut_stone:0x8f8a80, water_moss:0x6f8a5e, fracture:0x7d6a58, wood:0x7a5230};
+const estado = {vista:'bCat', categoria:'', colision:false, dorso:false, materiales:Object.keys(DATA.texturas).length > 0};
+
+const renderer = new THREE.WebGLRenderer({antialias:true}); renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(devicePixelRatio);
+renderer.shadowMap.enabled = true; document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0xe9e9ea);
+const camera = new THREE.PerspectiveCamera(24, innerWidth/innerHeight, 0.1, 500);
+const controls = new OrbitControls(camera, renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x666655, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 2.4); sun.position.set(-20, 40, 25); sun.castShadow = true; sun.shadow.normalBias = 0.03;
+sun.shadow.mapSize.set(4096, 4096); Object.assign(sun.shadow.camera, {left:-40, right:40, top:40, bottom:-40, far:150}); scene.add(sun);
+const mats = {}; for (const [k,c] of Object.entries(COLORS)) mats[k] = new THREE.MeshStandardMaterial({color:c, roughness:.95, flatShading:true, polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1});
+// Mismo material que materiales/abandonado.gdshader: relieve por mapa de altura y manchas grandes en coordenadas del mundo
+const RELIEVE_PARS = `
+varying vec3 vMundo; uniform sampler2D tAltura, tManchas; uniform vec2 metros; uniform float fondo;
+vec2 hundir(vec2 uv, vec2 rayo){
+  float capa = 0., antes = 0.;
+  for (int i = 0; i < 16; i++){
+    float hay = 1. - textureLod(tAltura, uv - rayo * capa, 0.).r - capa;
+    if (hay <= 0.) return uv - rayo * (capa - (1. - antes / max(antes - hay, .0001)) / 16.);
+    antes = hay; capa += 1. / 16.;
+  }
+  return uv - rayo;
+}
+`, RELIEVE_MAIN = `
+  vec2 uvP = vMapUv;
+  { vec3 N = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))) * -1.; N *= sign(dot(N, vViewPosition));
+    mat3 tbn0 = getTangentFrame(-vViewPosition, N, vMapUv); vec3 v = normalize(vViewPosition) * tbn0;
+    float cerca = 1. - smoothstep(9., 18., length(vViewPosition));
+    if (cerca > .01) uvP = hundir(uvP, v.xy / max(v.z, .3) * fondo * cerca / metros); }
+  vec3 nM = abs(normalize(cross(dFdx(vMundo), dFdy(vMundo))));
+  vec2 plano = nM.y > .7 ? vMundo.xz : vec2(nM.x > nM.z ? vMundo.z : vMundo.x, vMundo.y);
+  float velo = smoothstep(.45, .85, texture2D(tManchas, plano / 11.).r) * .6 + (nM.y > .7 ? 0. : smoothstep(.50, .85, texture2D(tManchas, plano / vec2(7., 9.)).g) * .6);
+`;
+const texturas = {}, carga = (url, srgb) => { const x = new THREE.TextureLoader().load(url); x.wrapS = x.wrapT = THREE.RepeatWrapping; x.anisotropy = 8; if (srgb) x.colorSpace = THREE.SRGBColorSpace; return x; };
+const manchas = DATA.texturas.masonry_wall && carga(DATA.texturas.masonry_wall.manchas);
+for (const [k, t] of Object.entries(DATA.texturas)){
+  const mapa = (n, srgb) => { const x = carga(t[n], srgb); x.repeat.set(1/t.metros[0], 1/t.metros[1]); return x; };
+  const orm = mapa('orm'), m = texturas[k] = new THREE.MeshStandardMaterial({map:mapa('color', true), normalMap:mapa('normal'), roughnessMap:orm, aoMap:orm, vertexColors:true, flatShading:true});
+  const propios = {tAltura:{value:carga(t.altura)}, tManchas:{value:manchas}, metros:{value:new THREE.Vector2(...t.metros)}, fondo:{value:t.fondo}};
+  m.onBeforeCompile = s => {
+    Object.assign(s.uniforms, propios);
+    s.vertexShader = s.vertexShader.replace('void main() {', 'varying vec3 vMundo;\nvoid main() {').replace('#include <project_vertex>', '#include <project_vertex>\nvMundo = (modelMatrix * vec4(transformed, 1.)).xyz;');
+    s.fragmentShader = s.fragmentShader.replace('void main() {', RELIEVE_PARS + 'void main() {' + RELIEVE_MAIN);
+    for (const [trozo, uv] of [['map_fragment', 'vMapUv'], ['roughnessmap_fragment', 'vRoughnessMapUv'], ['normal_fragment_maps', 'vNormalMapUv'], ['aomap_fragment', 'vAoMapUv']])
+      s.fragmentShader = s.fragmentShader.replace(`#include <${trozo}>`, `#define ${uv} uvP\n#include <${trozo}>\n#undef ${uv}`);
+    s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 1. - .6 * min(velo, .85);');
+  };
+}
+const lineMat = new THREE.LineBasicMaterial({color:0x3a352c, transparent:true, opacity:.35});
+const cache = new Map();
+
+function geometrias(id, colision, version){
+  const malla = version ? `${id}_v${version}` : id, key = malla + colision;
+  if (!cache.has(key)) cache.set(key, Object.entries((colision && DATA.colisiones[id]) || DATA.meshes[malla]).map(([mat, d]) => {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(d.p, 3)); g.setIndex(d.i);
+    if (d.t){ g.setAttribute('uv', new THREE.Float32BufferAttribute(d.t, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(d.c, 3)); }
+    const caras = g.toNonIndexed(); caras.computeVertexNormals();
+    return {mat, caras, aristas:new THREE.EdgesGeometry(g, 20)};
+  }));
+  return cache.get(key);
+}
+function pieceMesh(id, version = 0){
+  const g = new THREE.Group();
+  for (const {mat, caras, aristas} of geometrias(id, estado.colision, version)){
+    const conTextura = estado.materiales && !estado.colision && texturas[mat];
+    const m = new THREE.Mesh(caras, conTextura || mats[mat] || mats.masonry_wall); m.castShadow = m.receiveShadow = true; m.userData.id = id;
+    const l = new THREE.LineSegments(aristas, lineMat); l.raycast = () => {};
+    g.add(m); if (!conTextura) g.add(l);
+  }
+  return g;
+}
+function rotulo(texto){
+  const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = 512; c.height = 96;
+  x.font = '600 52px system-ui'; x.fillStyle = '#4a4336'; x.textAlign = 'right'; x.textBaseline = 'middle'; x.fillText(texto, 500, 48);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c)})); s.scale.set(6.4, 1.2, 1); s.center.set(1, .5); s.raycast = () => {}; return s;
+}
+let root = new THREE.Group(); scene.add(root);
+const nueva = () => { scene.remove(root); root = new THREE.Group(); scene.add(root); };
+const grid = new THREE.GridHelper(120, 120/(DATA.modulo.M/2), 0x999999, 0xcccccc); grid.visible = false; scene.add(grid);
+
+function encuadrar(dir){
+  const caja = new THREE.Box3().setFromObject(root), c = caja.getCenter(new THREE.Vector3()), r = caja.getSize(new THREE.Vector3());
+  const tan = Math.tan(camera.fov * Math.PI / 360), alto = r.z * dir.y + r.y * dir.z;
+  const d = Math.max(alto / 2 / tan, r.x / 2 / tan / camera.aspect) * 1.12 + r.z * dir.z * .3;
+  controls.target.copy(c); camera.position.copy(c).addScaledVector(dir, d); controls.update();
+}
+function catalogo(){
+  nueva();
+  const filas = new Map(), giro = estado.dorso ? Math.PI - 0.45 : -0.45;
+  for (const [id, p] of Object.entries(DATA.catalogo)) if (!estado.categoria || p.categoria === estado.categoria) filas.set(p.categoria, [...(filas.get(p.categoria) || []), id]);
+  let z = 0;
+  for (const [cat, ids] of filas) for (let k = 0; k < ids.length; k += 7){   // filas de 7 como mucho
+    const fila = ids.slice(k, k + 7), ancho = id => DATA.catalogo[id].caja[0] * .9 + DATA.catalogo[id].caja[2] * .45;
+    const fondo = Math.max(...fila.map(id => DATA.catalogo[id].caja[2])), hueco = Math.min(4, Math.max(1.2, (34 - fila.reduce((s, id) => s + ancho(id), 0)) / fila.length));
+    let x = 0;
+    z += fondo / 2;
+    if (!k){ const r = rotulo(cat); r.position.set(-1, .6, z); root.add(r); }
+    for (const id of fila){
+      const p = DATA.catalogo[id], o = pieceMesh(id), [a, b] = p.limites, w = p.caja[0], e = new THREE.Group();
+      o.position.set(-(a[0] + b[0]) / 2, p.ancla === 'base' ? 0 : -a[1], -(a[2] + b[2]) / 2);
+      e.add(o); e.rotation.y = giro; e.position.set(x + w / 2, 0, z); root.add(e); x += ancho(id) + hueco;
+    }
+    z += fondo / 2 + 3.2;
+  }
+  encuadrar(new THREE.Vector3(0, .62, .785).normalize());
+}
+function demo(){
+  nueva();
+  for (const pl of DATA.demo){ const o = pieceMesh(pl.pieza, pl.version); o.position.set(...pl.pos); o.rotation.y = pl.yaw * Math.PI/180; root.add(o); }
+  const e = new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere());
+  controls.target.copy(e.center); camera.position.copy(e.center).addScaledVector(new THREE.Vector3(-.48, .42, .77).normalize(), e.radius * .92 / Math.sin(camera.fov * Math.PI / 360)); controls.update();
+}
+function pintar(){
+  estado.vista === 'bCat' ? catalogo() : demo();
+  for (const b of ['bCat', 'bDemo']) $(b).classList.toggle('on', b === estado.vista);
+  $('bCol').classList.toggle('on', estado.colision); $('bGiro').classList.toggle('on', estado.dorso); $('bMat').classList.toggle('on', estado.materiales);
+}
+const {M, T, H} = DATA.modulo, categorias = [...new Set(Object.values(DATA.catalogo).map(p => p.categoria))];
+$('medidas').textContent = `${DATA.version} · M = ${M} m, T = ${T} m, H = ${H} m`;
+$('info').textContent = `${Object.keys(DATA.catalogo).length} piezas. Pasa el ratón por encima para ver el nombre.`;
+$('cat').append(new Option('todas', ''), ...categorias.map(c => new Option(c)));
+$('cat').onchange = e => { estado.categoria = e.target.value; estado.vista = 'bCat'; pintar(); };
+for (const b of ['bCat', 'bDemo']) $(b).onclick = () => { estado.vista = b; pintar(); };
+$('bCol').onclick = () => { estado.colision = !estado.colision; pintar(); };
+$('bMat').hidden = !Object.keys(texturas).length;
+$('bMat').onclick = () => { estado.materiales = !estado.materiales; pintar(); };
+$('bGiro').onclick = () => { estado.dorso = !estado.dorso; estado.vista = 'bCat'; pintar(); };
+$('bGrid').onclick = () => { grid.visible = !grid.visible; $('bGrid').classList.toggle('on', grid.visible); };
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(), tip = $('tip');
+addEventListener('pointermove', e => { mouse.set(e.clientX/innerWidth*2-1, -e.clientY/innerHeight*2+1); ray.setFromCamera(mouse, camera);
+  const hit = ray.intersectObjects(root.children, true)[0];
+  if (hit){ const id = hit.object.userData.id, c = DATA.catalogo[id]; tip.style.display='block'; tip.style.left=e.clientX+12+'px'; tip.style.top=e.clientY+12+'px';
+    tip.textContent = `${id} · ${c.nombre} · ${c.caja.join(' x ')} m · ${c.caras} caras (colisión ${c.caras_colision})`; } else tip.style.display='none'; });
+addEventListener('resize', () => { camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+pintar(); renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+window.__visor = {camera, controls, pieceMesh, raiz:() => root};   // para encuadrar desde la consola
+window.__ready = true;
+</script></body></html>

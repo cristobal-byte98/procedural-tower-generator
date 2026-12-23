@@ -373,6 +373,17 @@
     return Array.from({ length: n }, (_, i) => snapTo(start + gap * (i + 1) + w * (i + 0.5), 0.05));
   }
 
+  /**
+   * Window centres of a wall of the grid tower: the middle of its modules (grid.M wide, counted from the middle of the wall), at most
+   * `cap` of them and always symmetric. A module that already holds a doorway is rejected later by WINDOW_WALL_MARGIN.
+   */
+  function gridBays(lo, hi, M, cap) {
+    const n = Math.round((hi - lo) / M);
+    const all = Array.from({ length: n }, (_, i) => r3((lo + hi) / 2 + (i - (n - 1) / 2) * M));
+    const drop = Math.ceil(Math.max(0, n - cap) / 2);
+    return all.slice(drop, n - drop);
+  }
+
   // ------------------------------------------------------------------ wall frames
   /** The frame of a box wall for a given outward normal sign. u axis a, thickness t, usable range [lo, hi] along a (clipped to the room). */
   function frameOf(wall, n, a, t, L, free, face) {
@@ -631,8 +642,9 @@
         // only the long (+Z / -Z) faces of a hall: a ledge reaches 1.9 m out, and on the -X face that is where the alcove piers of the floors
         // above stand (a pier belongs to the floor that owns it, so it is not in every slice window). The +-Z faces keep 3 m clear of any
         // foreign structure (wings start 7 m out), so a portal never depends on which slice is being built.
+        const fr0 = frames.find((f) => Math.abs(f.n.z) > 0.5);
         const order = frames.filter((f) => Math.abs(f.n.z) > 0.5).map((f) => ({ f, k: rng() })).sort((p, q) => p.k - q.k).map((x) => x.f);
-        const spots = [0, -2.5, 2.5, -4, 4];
+        const spots = ctx.grid ? gridBays(fr0.lo, fr0.hi, ctx.grid.M, 99) : [0, -2.5, 2.5, -4, 4];
         const T = WIN.traversal;
         let done = false;
         for (const fr of order) {
@@ -661,10 +673,12 @@
         const low = tier === 'defensive';
         const profile = low ? 'RECTANGULAR' : high ? (draw() < 0.5 ? 'OJIVAL' : 'LANCET')
           : (draw() < 0.6 ? 'ROMANESQUE' : 'RECTANGULAR');
-        const w = r3(lerp(draw, low ? [0.38, 0.5] : high ? [0.7, 1.05] : [0.85, 1.15]));
+        const onGrid = Boolean(ctx.grid) && !rotunda;
+        const step = (x, q) => (ctx.grid ? r3(snapTo(x, q)) : x); // the grid tower draws its windows from a short list of sizes
+        const w = step(r3(lerp(draw, low ? [0.38, 0.5] : high ? [0.7, 1.05] : [0.85, 1.15])), low || high ? 0.25 : 0.5);
         const sill = low ? 1.6 : high ? 0.55 : 0.95;
         const room = H - sill - WIN.lintelMin;
-        let height = Math.min(room, high ? lerp(draw, [2.8, 3.6]) : low ? 1.2 : 1.85);
+        let height = Math.min(room, high ? step(lerp(draw, [2.8, 3.6]), 0.4) : low ? 1.2 : 1.85);
         // Keep the spring row out of the 2.60 m doorway's trim band.
         const spring = sill + height - w * PROFILE_RATIO[profile] / 2;
         if (high && spring > 2.53 && spring < 2.85) height -= spring - 2.53;
@@ -672,7 +686,7 @@
         const ratio = PROFILE_RATIO[profile];
         const cuts = archCuts(w, ratio);
         if (!cuts || height - cuts.rise < 0.8) continue;
-        const bays = facadeBays(fr.lo, fr.hi, w, rules.minPier, high ? 3 : rules.maxPerWall);
+        const bays = onGrid ? gridBays(fr.lo, fr.hi, ctx.grid.M, high ? 4 : rules.maxPerWall) : facadeBays(fr.lo, fr.hi, w, rules.minPier, high ? 3 : rules.maxPerWall);
         if (draw() >= rules.density) continue;
         for (const u of bays) {
           if (count >= rules.maxPerRoom) break;

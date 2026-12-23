@@ -56,6 +56,8 @@
     stairSlab: 0.5,              // m, vertical thickness of the stepped mass
     stairWall: 0.3,              // m
     stairCeiling: 0.3,           // m
+    corridorInner: 0,            // m, clear width between corridor walls when wider than the doorway (0 = the doorway's width)
+    stairCourse: 0,              // m, an L-turn lands at a level that makes its wall heights multiples of this (0 = balance the two slopes)
     cutPad: 0.05,                // m, cutter overshoot so cuts leave no slivers
     // Generation (Task 3)
     maxAttempts: 12,             // attempts, hard budget for the proposal loop
@@ -79,6 +81,13 @@
    */
   const STAGE2 = Object.freeze({ stairMultiFlight: true, groundY: -3.5, stairLTurn: true, pierSlabGrounded: true, pierMinFoundation: 0.6 });
 
+  /**
+   * The tower on the grid of Biblioteca_Modular (M = 3 m, T = 0.5 m): connectors are rows of library pieces. A corridor or a stair is M wide
+   * outside (T wall, 2 m clear, T wall) and floor, 2.6 m of headroom and ceiling add up to 3.5 m, so a corridor's walls are H tall and a
+   * stair's are whole half courses. A landing is M/2 deep. Layer it on STAGE2.
+   */
+  const GRID = Object.freeze({ corridorWall: 0.5, corridorCeiling: 0.4, corridorInner: 2, stairWall: 0.5, stairCeiling: 0.4, stairCourse: 1.5, landingMinDepth: 1.5 });
+
   const PARAM_INFO = [
     ['alignMaxAngleDeg', 'deg', 'mandatory'], ['alignMaxLateral', 'm', 'mandatory'],
     ['minClearWidth', 'm', 'mandatory'], ['minClearHeight', 'm', 'mandatory'],
@@ -95,6 +104,7 @@
     ['collisionTol', 'm', 'mandatory'],
     ['corridorWall', 'm', 'dimension'], ['corridorFloor', 'm', 'dimension'], ['corridorCeiling', 'm', 'dimension'],
     ['stairSlab', 'm', 'dimension'], ['stairWall', 'm', 'dimension'], ['stairCeiling', 'm', 'dimension'],
+    ['corridorInner', 'm', 'dimension'], ['stairCourse', 'm', 'dimension'],
     ['cutPad', 'm', 'dimension'], ['maxAttempts', 'attempts', 'generation'],
     ['spanPenaltyPerM', 'points/m', 'preference'], ['anglePenaltyPerDeg', 'points/deg', 'preference'],
     ['lateralPenaltyPerM', 'points/m', 'preference'], ['stairComfortPenalty', 'points/m', 'preference'],
@@ -397,8 +407,9 @@
     const sw = cfg.stairWall;
     const sc = cfg.stairCeiling;
     const U = (a, b) => (sigma > 0 ? [a, b] : [-b, -a]); // u-interval on the turn side
-    const N = Math.max(2, Math.ceil(Math.abs(dY) / cfg.stairMaxRiser - 1e-9));
-    const r = dY / N;
+    let N = Math.max(2, Math.ceil(Math.abs(dY) / cfg.stairMaxRiser - 1e-9));
+    let r = dY / N; // riser of flight 1, and of flight 2 unless the landing is placed on a course
+    let r2 = r;
     let n1 = 1;
     let best = Infinity;
     for (let k = 1; k < N; k++) {
@@ -406,7 +417,25 @@
       const sl = over + Math.max(Math.atan2(k * Math.abs(r), run1), Math.atan2((N - k) * Math.abs(r), run2));
       if (sl < best - 1e-12) { best = sl; n1 = k; }
     }
-    const n2 = N - n1;
+    let n2 = N - n1;
+    if (cfg.stairCourse > 0 && dY > 0) {
+      // wall height beside the landing = slab + climb + headroom + ceiling: pick the climb that makes it whole courses
+      const fixed = D + h + sc;
+      let pick = null;
+      for (let k = Math.ceil(fixed / cfg.stairCourse); k * cfg.stairCourse - fixed < dY - 1e-9; k++) {
+        const up = k * cfg.stairCourse - fixed;
+        if (up < cfg.stairMaxRiser || Math.max(up, dY - up) > cfg.stairMaxFlightRise + 1e-9) continue;
+        const sl = Math.max(Math.atan2(up, run1), Math.atan2(dY - up, run2));
+        if (!pick || sl < pick.sl - 1e-12) pick = { up, sl };
+      }
+      if (pick) {
+        n1 = Math.ceil(pick.up / cfg.stairMaxRiser - 1e-9);
+        n2 = Math.ceil((dY - pick.up) / cfg.stairMaxRiser - 1e-9);
+        N = n1 + n2;
+        r = pick.up / n1;
+        r2 = (dY - pick.up) / n2;
+      }
+    }
     const T1 = run1 / n1;
     const T2 = run2 / n2;
     const tops = [];
@@ -434,7 +463,7 @@
     // flight 2: along +-u from the landing edge to portal B
     for (let j = 0; j < n2; j++) {
       const i = n1 + j;
-      const top = level + (j + 1) * r;
+      const top = level + (j + 1) * r2;
       const prev = j === 0 ? level : tops[i - 1];
       tops.push(top);
       hb.push(Math.max(top, prev) + h);
@@ -466,12 +495,12 @@
     const sup = landingSupport(ctx, slab, F, 0, supporters, w, L0, L1, { span, probes });
     if (sup.pier) geom.solids.push(sup.pier);
     const rise1 = Math.abs(n1 * r);
-    const rise2 = Math.abs(n2 * r);
+    const rise2 = Math.abs(n2 * r2);
     const slope1 = Math.atan2(rise1, run1) * DEG;
     const slope2 = Math.atan2(rise2, run2) * DEG;
     geom.summary = {
       kind: 'L_TURN', turn: sigma > 0 ? 'RIGHT' : 'LEFT', turnDeg: 90,
-      steps: N, riser: Math.abs(r), tread: Math.min(T1, T2), treads: [T1, T2], slopeDeg: Math.max(slope1, slope2), slopes: [slope1, slope2],
+      steps: N, riser: Math.max(Math.abs(r), Math.abs(r2)), tread: Math.min(T1, T2), treads: [T1, T2], slopeDeg: Math.max(slope1, slope2), slopes: [slope1, slope2],
       rise: dY, run: span, headroom: h, slabDepth: D, spanToDepth: Math.max(run1, run2) / D, direction: dY > 0 ? 'up' : 'down',
       flights: 2, stepsPerFlight: [n1, n2], flightRises: [rise1, rise2], flightRise: Math.max(rise1, rise2), flightRuns: [run1, run2],
       flightRun: Math.max(run1, run2),
@@ -518,14 +547,18 @@
 
     if (type === 'CORRIDOR' && s > cfg.wallContactTol) {
       const { corridorWall: cw, corridorFloor: cf, corridorCeiling: cc } = cfg;
+      const iw = Math.max(w, cfg.corridorInner);
       const y0 = level;
       const y1 = level + h;
-      geom.passage.push(frameBox(F, 'corridor.interior', 'passage', 0, s, -w / 2, w / 2, y0, y1));
+      const slot = cfg.corridorInner > 0; // library corridor: the ceiling slab sits between the walls, which rise to its top
+      const wy = slot ? y1 + cc : y1;
+      const cu = slot ? iw / 2 : iw / 2 + cw;
+      geom.passage.push(frameBox(F, 'corridor.interior', 'passage', 0, s, -iw / 2, iw / 2, y0, y1));
       geom.solids.push(
-        frameBox(F, 'conn.floor', 'floor', 0, s, -w / 2 - cw, w / 2 + cw, y0 - cf, y0),
-        frameBox(F, 'conn.wallL', 'wall', 0, s, -w / 2 - cw, -w / 2, y0, y1),
-        frameBox(F, 'conn.wallR', 'wall', 0, s, w / 2, w / 2 + cw, y0, y1),
-        frameBox(F, 'conn.ceiling', 'ceiling', 0, s, -w / 2 - cw, w / 2 + cw, y1, y1 + cc),
+        frameBox(F, 'conn.floor', 'floor', 0, s, -iw / 2 - cw, iw / 2 + cw, y0 - cf, y0),
+        frameBox(F, 'conn.wallL', 'wall', 0, s, -iw / 2 - cw, -iw / 2, y0, wy),
+        frameBox(F, 'conn.wallR', 'wall', 0, s, iw / 2, iw / 2 + cw, y0, wy),
+        frameBox(F, 'conn.ceiling', 'ceiling', 0, s, -cu, cu, y1, y1 + cc),
       );
       geom.summary = { length: s, clearWidth: w, clearHeight: h, level, floorDepth: cf, spanToDepth: s / cf };
     }
@@ -560,12 +593,16 @@
             const top = base + (j + 1) * r;
             const prev = i === 0 ? A.threshold : tops[i - 1];
             tops.push(top);
-            hb.push(Math.max(top, prev) + h);
+            const clear = Math.max(top, prev) + h;
+            hb.push(clear);
+            // hb also holds the landings, so past the first one hb[i] is the step before: that flight's ceiling runs one riser low. The grid
+            // tower uses the step's own ceiling (equal flights are then one library piece); the classic tower keeps its published geometry.
+            const hc = cfg.stairCourse > 0 ? clear : hb[i];
             const t0 = tStart + j * T;
             const t1 = tStart + (j + 1) * T;
             geom.solids.push(frameBox(F, `conn.step${i}`, 'step', t0, t1, -w / 2, w / 2, top - D, top));
-            geom.solids.push(frameBox(F, `conn.ceil${i}`, 'ceiling', t0, t1, -w / 2, w / 2, hb[i], hb[i] + cfg.stairCeiling));
-            geom.passage.push(frameBox(F, `stair.headroom${i}`, 'passage', t0, t1, -w / 2, w / 2, top, hb[i]));
+            geom.solids.push(frameBox(F, `conn.ceil${i}`, 'ceiling', t0, t1, -w / 2, w / 2, hc, hc + cfg.stairCeiling));
+            geom.passage.push(frameBox(F, `stair.headroom${i}`, 'passage', t0, t1, -w / 2, w / 2, top, hc));
           }
           if (f < nF - 1) {
             // Landing: a real slab at the level the lower flight ends on, with its own ceiling and headroom.
@@ -850,7 +887,7 @@
     };
   }
 
-  const api = { CONFIG, HARDENED, LEGACY, STAGE2, PARAM_INFO, evaluateConnection, buildPair, spaceWorld, worldShape, overlaps, volume, subtractBox, yRange, foundPier, insidePlan };
+  const api = { CONFIG, HARDENED, LEGACY, STAGE2, GRID, PARAM_INFO, evaluateConnection, buildPair, spaceWorld, worldShape, overlaps, volume, subtractBox, yRange, foundPier, insidePlan };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TowerConnect = api;
 })(typeof window !== 'undefined' ? window : globalThis);

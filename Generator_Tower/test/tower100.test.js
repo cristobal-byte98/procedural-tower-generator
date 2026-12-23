@@ -392,6 +392,12 @@ test('slice JSON export: floors, strata, dead ends, tags and the verified flag f
   const broken = JSON.parse(JSON.stringify(doc));
   broken.metadata.bidirectionalVerified = false;
   assert.ok(X.validateExport(broken).includes('metadata.bidirectionalVerified'));
+  // and one whose own report shows a trapped or unreachable space, even with the flag set
+  for (const key of ['trapped', 'unreachable']) {
+    const stuck = JSON.parse(JSON.stringify(doc));
+    stuck.circulation[key] = [stuck.metadata.owned.spaces[0]];
+    assert.deepEqual(X.validateExport(stuck), ['unverified circulation'], key);
+  }
 });
 
 test('a replayed world is a private copy: changing one never changes the next', () => {
@@ -682,7 +688,7 @@ test('generation takes under 200 ms per 4-floor slice (props included), best of 
   assert.ok(times.length === 10);
 });
 
-test('massing: slice(seed, 1, 4) and slice(seed, 5, 4) stitch, and every massed wall is >= 0.6 m with no sliver', () => {
+test('facades: slice(seed, 1, 4) and slice(seed, 5, 4) stitch, and no wall is thickened (one 0.25 m thickness on both sides of the seam)', () => {
   const a = T.generateTowerSlice('alpha', 1, 4);
   const b = T.generateTowerSlice('alpha', 5, 4);
   assert.equal(a.seam.top.state, 'STITCHED');
@@ -690,7 +696,8 @@ test('massing: slice(seed, 1, 4) and slice(seed, 5, 4) stitch, and every massed 
   assert.deepEqual(a.seam.top.port.position, b.seam.bottom.port.position);
   for (const s of [a, b]) {
     assert.deepEqual(T.verifySlice(s).problems, []);
-    assert.ok(s.windows.masses.length > 0);
-    for (const m of s.windows.masses) assert.ok(m.thickness >= 0.6 && m.thickness <= 1.2, m.wall);
+    assert.deepEqual(s.windows.masses, []);
+    assert.ok(s.windows.list.length > 0);
+    for (const w of s.windows.list) assert.equal(w.thickness, 0.25, w.id);
   }
 });

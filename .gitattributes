@@ -3,3 +3,6 @@
 *.tscn text eol=lf
 *.godot text eol=lf
 *.glb binary
+*.gdshader text eol=lf
+*.png binary
+*.jpg binary

@@ -16,6 +16,7 @@ Generator_Tower/            generator, bakers, tests and browser viewer
   Generador_Pilares/       pillar mesh engine (Python)
   Estructura_Generador/    wall / slab / stair mesh engine + GLB writer (Python)
   Ventanas_Generador/      window mesh engine (Python, standalone)
+  Biblioteca_Modular/      modular castle library: 48 pieces on a 3 m grid, with baked stone and wood textures (Python; Blender only to rebake)
   godot/                   reference copies of the Godot scripts
   index.html               three.js viewer for inspecting generation step by step
   README.md                detailed stage-by-stage design notes
@@ -72,6 +73,20 @@ node tools/export_tower.js --seed alpha --floor 61-63 --layout sectors --out out
 
 Copy `out/*.resolved.json` and `out/assets/` into `Godot/` to replace the samples. If `python` on Windows opens the Microsoft Store, set the `PYTHON` environment variable to the full path of your real interpreter.
 
+## Modular castle library
+
+`Generator_Tower/Biblioteca_Modular/` holds walls, doors, windows, corners, crowns, stairs, columns and floors that snap together on a 3 m grid. Stones run across the joints between pieces, and the most repeated pieces have three versions chosen by position.
+
+![Example castle built from the library](Generator_Tower/Biblioteca_Modular/materiales/vista/castillo.png)
+
+```sh
+cd Generator_Tower
+python Biblioteca_Modular/build_kit.py             # exports every piece and the viewer to Biblioteca_Modular/out/
+node tools/export_tower.js --seed alpha --floor 21-24 --kit --out out/slice.json --godot-out out/assets/generated/pillars
+```
+
+`--kit` builds the tower on that grid with the library's pieces. The library textures have not been tested inside Godot yet, and the samples in `Godot/` do not use them. See the [library guide](Generator_Tower/Biblioteca_Modular/README.md) (in Spanish).
+
 ## Tests and browser viewer
 
 ```sh
@@ -80,12 +95,13 @@ node --test test/                                  # JS generator suite (no inst
 python Estructura_Generador/tests/run.py           # structure mesh checks
 python Generador_Pilares/PillarEngine/tests/run.py # pillar mesh checks
 python Ventanas_Generador/tests/run.py             # window mesh checks
+python Biblioteca_Modular/tests/run.py             # modular library checks
 python tools/preview_server.py                     # then open http://localhost:8765/
 ```
 
 The browser viewer loads three.js from a CDN, so it needs internet access.
 
-**Known failing JS tests (4 of 214):** `parseObj reads a real PillarEngine mesh` (the fixture `Generador_Pilares/PillarEngine/tests/example.obj` is missing), the 200 ms speed budget for pillars and windows (depends on the machine), `slice JSON export` in `tower100.test.js`, and the `massing` slice-stitch test in `tower100.test.js`. Fixes are welcome.
+All 223 JS tests pass. A few check a time budget (200 ms per slice), so they can fail on a slow or busy machine.
 
 ## Help and feedback wanted
 

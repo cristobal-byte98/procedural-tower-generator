@@ -70,7 +70,7 @@
   const floorOfId = (id) => Number((/^[A-Z]+(\d+)/.exec(id) || [0, 0])[1]);
 
   /** One wall face -> a structure entry, or null when the pieces cannot be explained. */
-  function wallEntry(id, pieces, centre, windows, PW, why) {
+  function wallEntry(id, pieces, centre, windows, PW, why, floor = floorOfId(id)) {
     const no = (reason) => { if (why) why.push(`${id}: ${reason}`); return null; };
     if (!pieces.length || pieces.some((p) => p.shape !== 'box') || !sameYaw(pieces)) return no('pieces are not boxes of one yaw');
     const { ex, ez } = axesOf(pieces[0].rotation.yawDeg);
@@ -131,7 +131,6 @@
       need.push(w.id);
     }
     openings.sort((p, q) => (p.u - q.u) || (p.y - q.y));
-    const floor = floorOfId(id);
     const water = PW.stratumOfFloor(floor) === 'FOUNDATION_CISTERNS';
     return {
       id, floor, kind: 'wall', space: id.split('.')[0],
@@ -195,15 +194,15 @@
     for (const x of wins) {
       if (Math.abs(x.w.normal.x * x.seg.n.x + x.w.normal.z * x.seg.n.z - 1) > 1e-3 || x.dn > 0.01 || x.dn < -0.6) return no(`window ${x.w.id} is off the face`);
     }
-    const trySeam = (seam) => {
+    const trySeam = (seam, slip) => {
       const tm = seam + Math.PI;
       const cover = [];
       for (const s of S) {
         for (const r of s.rect) {
           const t0 = s.phi + Math.atan2(r.cs - r.hs, s.N);
           const t1 = s.phi + Math.atan2(r.cs + r.hs, s.N);
-          const r0 = wrapPi(t0 - tm); const r1 = r0 + (t1 - t0);
-          if (r1 > Math.PI + 1e-6) return null; // a piece across the seam
+          const r0 = wrapPi(t0 - tm + slip) - slip; const r1 = r0 + (t1 - t0);
+          if (r1 > Math.PI + 1e-6 + 2 * slip) return null; // a piece across the seam
           cover.push([R * r0 - SEAM, R * r1 + SEAM, r.y0 - ymin - SEAM, r.y1 - ymin + SEAM]);
         }
       }
@@ -214,9 +213,13 @@
       return { tm, regions, wu };
     };
     let pick = null; let seam = 0;
-    for (const s of S.slice().sort((p, q) => p.phi - q.phi)) {
-      seam = s.phi + half;
-      pick = trySeam(seam);
+    // exported boxes are rounded to 1 mm, so a piece may start that much before the seam it abuts: a second round allows it
+    for (const slip of [0, 0.002 / Nmax]) {
+      for (const s of S.slice().sort((p, q) => p.phi - q.phi)) {
+        seam = s.phi + half;
+        pick = trySeam(seam, slip);
+        if (pick) break;
+      }
       if (pick) break;
     }
     if (!pick) return no('no seam is clear of openings');
@@ -297,7 +300,7 @@
   /**
    * ctx = { solids (the exported solids), windows (the exported `windows`), spaceCenters: Map(spaceId -> {x, z} centre of the room's free volume), PW (pillars_windows) }.
    */
-  function stairFlights(solids) {
+  function stairFlights(solids, snap = false) {
     const groups = new Map();
     for (const s of solids) if (s.role === 'stair_step' && s.edge) {
       if (!groups.has(s.edge)) groups.set(s.edge, []);
@@ -319,19 +322,72 @@
         const count = end - i;
         if (count > 1) {
           const a = first.position, b = steps[end - 1].position;
-          const tread = Math.hypot(b.x - a.x, b.z - a.z) / (count - 1);
-          const riser = (b.y - a.y) / (count - 1);
+          let tread = Math.hypot(b.x - a.x, b.z - a.z) / (count - 1);
+          let riser = (b.y - a.y) / (count - 1);
+          if (snap) { tread = r6(onQuarter(tread * count) / count); riser = r6(onQuarter(riser * count) / count); } // the grid tower: whole flights are on the 0.25 m grid
           flights.push({ id: 'conn.' + edge + '.flight' + i, kind: 'stair', edge, floor: first.floor,
             yaw: Math.atan2(a.z - b.z, b.x - a.x),
             world_position: [a.x - (b.x - a.x) / (2 * (count - 1)), a.y + size.y / 2 - riser,
               a.z - (b.z - a.z) / (2 * (count - 1))],
             spec: { count, tread, riser, width, thickness: size.y },
             replaces: steps.slice(i, end).map(s => s.id), windows: [] });
+          if (snap) { const f = flights[flights.length - 1]; f.world_position = f.world_position.map((x) => r3(onQuarter(x))); f.yaw = r6(f.yaw); }
         }
         i = end;
       }
     }
     return flights;
+  }
+
+  const CONN_ID = /^conn\.([A-Z]+\d+)\.(.+)$/;
+  const onQuarter = (x) => { const q = Math.round(x * 4) / 4; return Math.abs(x - q) < 0.003 ? q : x; }; // undo the 1 mm rounding of the export
+
+  /**
+   * The corridors and stair enclosures of the grid tower (connect.js GRID) as structure entries: walls, floor and ceiling slabs, the stepped
+   * ceiling over each flight and the pier under a landing. They carry `edge` and no `space`. The flights themselves come from stairFlights().
+   */
+  function connectorEntries(solids, PW, why) {
+    const byEdge = new Map();
+    for (const s of solids) {
+      const m = CONN_ID.exec(s.id);
+      if (!m || s.role === 'stair_step') continue;
+      if (!byEdge.has(m[1])) byEdge.set(m[1], new Map());
+      byEdge.get(m[1]).set(m[2], s);
+    }
+    const out = [];
+    for (const [edge, parts] of byEdge) {
+      const at = (names) => {
+        const list = names.map((k) => parts.get(k)).filter(Boolean);
+        return { x: list.reduce((a, s) => a + s.position.x, 0) / list.length, z: list.reduce((a, s) => a + s.position.z, 0) / list.length };
+      };
+      const centre = parts.has('wallOuter') ? at(['landing0']) : at(['wallL', 'wallR']); // a point inside the passage: it tells outer faces from inner ones
+      for (const [name, s] of parts) {
+        let e = null;
+        if (s.role === 'wall') e = wallEntry(s.id, [s], centre, [], PW, why, s.floor);
+        else if (s.role === 'pier') {
+          e = { id: s.id, kind: 'kit', world_position: [s.position.x, r3(s.position.y - s.size.y / 2), s.position.z], yaw: r6(s.rotation.yawDeg * DEG),
+            spec: { pieza: 'poste', params: { height: onQuarter(s.size.y), size: s.size.x } }, replaces: [s.id], windows: [] };
+        } else if (!/^ceil\d+$/.test(name)) {
+          e = slabEntry(s.id, s.role === 'ceiling' ? 'ceiling' : 'floor', [s]);
+          if (e) { e.spec.rib_depth = 0; e.spec.relief = 0; }
+        } else continue;
+        if (!e) { if (why) why.push(`${s.id}: no structure`); continue; }
+        delete e.space;
+        if (s.role === 'wall' && parts.has('wallOuter')) {
+          // which end of the wall (along its own u) is at the turn of the L: a leftover T x T post belongs there, not beside the room
+          const u = (centre.x - e.world_position[0]) * Math.cos(e.yaw) - (centre.z - e.world_position[2]) * Math.sin(e.yaw);
+          e.corner = u >= 0 ? 1 : -1;
+        }
+        out.push({ ...e, floor: s.floor, edge });
+      }
+    }
+    return out;
+  }
+
+  /** The stepped ceiling boxes of the grid tower, one library piece per flight; specs snapped so that equal flights share one mesh. */
+  function ceilingFlights(solids) {
+    const steps = solids.filter((s) => /^conn\.[A-Z]+\d+\.ceil\d+$/.test(s.id)).map((s) => ({ ...s, role: 'stair_step' }));
+    return stairFlights(steps, true).map((f) => ({ ...f, id: f.id.replace('.flight', '.techo'), kind: 'kit', spec: { pieza: 'techo_tramo', params: f.spec } }));
   }
 
   function structuresOf(ctx) {
@@ -351,7 +407,9 @@
       }
     }
     const out = [];
-    out.push(...stairFlights(solids));
+    const grid = Boolean(ctx.wall);
+    out.push(...stairFlights(solids, grid));
+    if (grid) out.push(...ceilingFlights(solids), ...connectorEntries(solids, PW, ctx.why));
     // Circular rooms always own a single closed wall.
     const rings = new Map();
     for (const [id, pieces] of walls) {
@@ -384,8 +442,9 @@
         if (kind === 'ceiling' && slab.radius !== e.spec.radius) fail('mismatched slab radii');
         e.spec.radius = slab.radius;
       }
-      if (Math.abs(e.spec.thickness - 0.25) > 0.003) fail('inconsistent wall thickness');
-      e.spec.thickness = 0.25;
+      const shell = ctx.wall || 0.25; // the grid tower has 0.5 m walls
+      if (Math.abs(e.spec.thickness - shell) > 0.003) fail('inconsistent wall thickness');
+      e.spec.thickness = shell;
       out.push(e);
       for (const id of segs.keys()) walls.delete(id);
     }

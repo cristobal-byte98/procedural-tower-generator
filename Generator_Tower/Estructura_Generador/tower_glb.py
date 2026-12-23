@@ -51,15 +51,16 @@ def write_glb(mesh, path):
             if mesh['materials'][fi] != name:
                 continue
             corners = []
+            tint = mesh['tonos'][fi] if mesh.get('tonos') and mesh['tonos'][fi] else (1, 1, 1)   # optional colour per face (Biblioteca_Modular)
             for k, i in enumerate(face):
                 ni, tex = ids[fi][k], mesh['uv'][fi][k]
-                key = (i, ni, *tex)
+                key = (i, ni, *tex, *tint)
                 if key not in pool:
                     pool[key] = len(vertices)
                     vertices.append(positions[i])
                     ns.append(normals[ni])
                     uv.append((tex[0], 1-tex[1]))
-                    colors.append(ambient(i, normals[ni]))
+                    colors.append(tuple(a * b for a, b in zip(ambient(i, normals[ni]), tint)))
                 corners.append(pool[key])
             for k in range(1,len(face)-1):
                 indices.extend([(corners[0],), (corners[k],), (corners[k+1],)])

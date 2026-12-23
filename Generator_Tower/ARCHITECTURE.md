@@ -29,7 +29,7 @@ node tools/export_tower.js --seed alpha --floor 61-63 --out out/slice.json --god
 node tools/export_tower.js --seed alpha --floor 61-63 --layout sectors --out out/sector.json --godot-out out/assets/generated/pillars
 ```
 
-El modo habitual conserva las habitaciones y conexiones existentes. La opción `--layout sectors` genera un prototipo alternativo con tres galerías anulares, doce sectores lógicos por galería, escaleras de caracol y una conexión de escalera de mano cada tres pisos. Cada piso es propietario del ascenso que sale de él. El último ascenso de un tramo necesita el piso vecino para desembarcar.
+Con `--kit`, cada muro se parte en módulos reutilizables de la [biblioteca modular](Biblioteca_Modular/README.md), y los módulos iguales comparten malla y colisión. En el layout normal, además, las salas, los pasillos y las escaleras se dimensionan en múltiplos de 3 m con muros de 0,5 m, así que la torre no es la misma que sin la opción. El modo habitual conserva las habitaciones y conexiones existentes. La opción `--layout sectors` genera un prototipo alternativo con tres galerías anulares, doce sectores lógicos por galería, escaleras de caracol y una conexión de escalera de mano cada tres pisos. Cada piso es propietario del ascenso que sale de él. El último ascenso de un tramo necesita el piso vecino para desembarcar.
 
 ## Contrato de importación
 

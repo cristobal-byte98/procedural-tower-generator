@@ -392,7 +392,7 @@
   }
 
   function makeDef(graph, node, p, position, offsets, groundY, extra = {}) {
-    const shell = { ...CLUSTER.shell };
+    const shell = { ...CLUSTER.shell, ...(node.shell || {}) }; // node.shell (grid tower): thicker walls for this room
     const height = node.height ?? CLUSTER.height;
     const yaw = extra.yaw ?? 0;
     const def = {
@@ -536,7 +536,7 @@
     const note = { type: 'at', yaw };
     let pier = null;
     if (node.support === 'FOUNDED') {
-      const t = CLUSTER.shell;
+      const t = { ...CLUSTER.shell, ...(node.shell || {}) };
       const ow = (p.width + 2 * t.wall) * p.pierScale;
       const od = (p.depth + 2 * t.wall) * p.pierScale;
       const foot = { id: `${node.id}.footprint`, type: 'box', cx: pos.x, cy: 0, cz: pos.z, sx: ow, sy: 1, sz: od, yaw };
